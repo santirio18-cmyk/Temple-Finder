@@ -73,6 +73,15 @@ export async function fetchTempleCrowd(name: string, address: string): Promise<C
   if (storedVenueId) params.set('venueId', storedVenueId)
 
   const response = await fetch(`/api/crowd?${params}`)
+  const contentType = response.headers.get('content-type') || ''
+  if (!contentType.includes('application/json')) {
+    return {
+      ok: false,
+      configured: true,
+      reason: 'error',
+      message: 'Crowd forecast is temporarily unavailable.',
+    }
+  }
   const data = (await response.json()) as CrowdResult & { configured?: boolean; forecast?: CrowdForecast }
 
   if (data.ok && data.forecast) {
