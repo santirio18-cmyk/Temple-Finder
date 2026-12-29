@@ -56,6 +56,8 @@ npm run build
    VITE_GOOGLE_MAPS_API_KEY=your_google_maps_api_key
    VITE_SUPABASE_URL=your_supabase_url
    VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+   BESTTIME_PRIVATE_KEY=pri_your_besttime_private_key
+   BESTTIME_PUBLIC_KEY=pub_your_besttime_public_key
    ```
 
 ### Option 2: Deploy via Vercel CLI
@@ -94,7 +96,14 @@ Create `.env.local` file:
 VITE_GOOGLE_MAPS_API_KEY=your_api_key
 VITE_SUPABASE_URL=your_supabase_url
 VITE_SUPABASE_ANON_KEY=your_supabase_key
+BESTTIME_PRIVATE_KEY=pri_your_besttime_private_key
+BESTTIME_PUBLIC_KEY=pub_your_besttime_public_key
 ```
+
+### Crowd forecast (BestTime)
+
+Temple pages show usual busy/quiet hours from [BestTime.app](https://besttime.app/). Create a free account, copy the private and public API keys, and add `BESTTIME_PRIVATE_KEY` / `BESTTIME_PUBLIC_KEY` in `.env.local` and Vercel. Keep these keys off the `VITE_` prefix so they stay on the server.
+
 
 ### Google Maps API Setup
 

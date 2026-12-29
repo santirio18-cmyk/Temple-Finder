@@ -1,0 +1,161 @@
+export type CrowdHour = {
+  hour: number
+  label: string
+  busyness: number
+  intensity: string
+}
+
+export type CrowdDay = {
+  dayInt: number
+  dayText: string
+  dayMean: number
+  dayMax: number
+  dayRankMean: number
+  quietHours: number[]
+  busyHours: number[]
+  hours: CrowdHour[]
+}
+
+export type CrowdForecast = {
+  venueId: string
+  venueName: string
+  venueAddress: string
+  timezone: string
+  dwellMinutes: number | null
+  days: CrowdDay[]
+}
+
+export type CrowdResult =
+  | { ok: true; forecast: CrowdForecast }
+  | { ok: false; configured: boolean; reason: string; message: string }
+
+const CACHE_TTL_MS = 12 * 60 * 60 * 1000
+
+function storageKey(name: string, address: string) {
+  return `temple-crowd:${name.trim().toLowerCase()}|${address.trim().toLowerCase()}`
+}
+
+function readCache(name: string, address: string): CrowdForecast | null {
+  try {
+    const raw = localStorage.getItem(storageKey(name, address))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { expires: number; forecast: CrowdForecast }
+    if (!parsed?.forecast || parsed.expires < Date.now()) return null
+    return parsed.forecast
+  } catch {
+    return null
+  }
+}
+
+function writeCache(name: string, address: string, forecast: CrowdForecast) {
+  try {
+    localStorage.setItem(
+      storageKey(name, address),
+      JSON.stringify({ expires: Date.now() + CACHE_TTL_MS, forecast })
+    )
+  } catch {
+    // Ignore quota / private-mode failures.
+  }
+}
+
+export async function fetchTempleCrowd(name: string, address: string): Promise<CrowdResult> {
+  const cached = readCache(name, address)
+  if (cached) return { ok: true, forecast: cached }
+
+  const params = new URLSearchParams({ name, address })
+  const storedVenueId = (() => {
+    try {
+      return localStorage.getItem(`${storageKey(name, address)}:venueId`) || ''
+    } catch {
+      return ''
+    }
+  })()
+  if (storedVenueId) params.set('venueId', storedVenueId)
+
+  const response = await fetch(`/api/crowd?${params}`)
+  const data = (await response.json()) as CrowdResult & { configured?: boolean; forecast?: CrowdForecast }
+
+  if (data.ok && data.forecast) {
+    writeCache(name, address, data.forecast)
+    try {
+      localStorage.setItem(`${storageKey(name, address)}:venueId`, data.forecast.venueId)
+    } catch {
+      // Ignore storage failures.
+    }
+    return { ok: true, forecast: data.forecast }
+  }
+
+  return {
+    ok: false,
+    configured: data.configured !== false,
+    reason: 'reason' in data ? String(data.reason || 'error') : 'error',
+    message: 'message' in data ? String(data.message || 'Crowd data unavailable') : 'Crowd data unavailable',
+  }
+}
+
+export function localNowParts(timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    weekday: 'short',
+    hour: 'numeric',
+    hourCycle: 'h23',
+  }).formatToParts(new Date())
+
+  const weekday = parts.find((part) => part.type === 'weekday')?.value || 'Mon'
+  const hour = Number(parts.find((part) => part.type === 'hour')?.value || '0')
+  const dayMap: Record<string, number> = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 }
+  return { dayInt: dayMap[weekday] ?? 0, hour }
+}
+
+export function hourLabel(hour: number) {
+  const suffix = hour >= 12 ? 'PM' : 'AM'
+  const twelve = hour % 12 === 0 ? 12 : hour % 12
+  return `${twelve} ${suffix}`
+}
+
+export function crowdLevel(busyness: number, intensity: string) {
+  if (intensity === 'Closed') return { label: 'Usually closed', tone: 'closed' as const }
+  if (busyness <= 25) return { label: 'Usually quiet', tone: 'quiet' as const }
+  if (busyness <= 50) return { label: 'Usually moderate', tone: 'moderate' as const }
+  if (busyness <= 75) return { label: 'Usually busy', tone: 'busy' as const }
+  return { label: 'Usually very busy', tone: 'peak' as const }
+}
+
+export function quietWindow(day: CrowdDay) {
+  const openHours = day.hours.filter((item) => item.hour >= 6 && item.hour <= 21 && item.intensity !== 'Closed')
+  if (openHours.length === 0) return null
+
+  let bestStart = openHours[0].hour
+  let bestLen = 1
+  let runStart = openHours[0].hour
+  let runLen = 1
+
+  for (let i = 1; i < openHours.length; i += 1) {
+    const quiet = openHours[i].busyness <= 40
+    const prevQuiet = openHours[i - 1].busyness <= 40
+    if (quiet && prevQuiet && openHours[i].hour === openHours[i - 1].hour + 1) {
+      runLen += 1
+    } else {
+      if (openHours[i - 1].busyness <= 40 && runLen > bestLen) {
+        bestStart = runStart
+        bestLen = runLen
+      }
+      runStart = openHours[i].hour
+      runLen = 1
+    }
+  }
+  if (openHours[openHours.length - 1].busyness <= 40 && runLen > bestLen) {
+    bestStart = runStart
+    bestLen = runLen
+  }
+
+  if (bestLen >= 2) {
+    return `${hourLabel(bestStart)} – ${hourLabel(bestStart + bestLen)}`
+  }
+
+  let lowest = openHours[0]
+  for (const item of openHours) {
+    if (item.busyness < lowest.busyness) lowest = item
+  }
+  return `${lowest.label}`
+}

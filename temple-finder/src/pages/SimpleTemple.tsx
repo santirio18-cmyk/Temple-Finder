@@ -6,6 +6,7 @@ import { getTempleByIdEnriched } from '../data/templeUtils'
 import ProfileModal from '../components/ProfileModal'
 import { mapsService } from '../services/mapsService'
 import { getPlaceDetails, type PlaceDetailsResult } from '../services/placesService'
+import TempleCrowd from '../components/TempleCrowd'
 
 const TEMPLE_IMAGE =
   'https://images.unsplash.com/photo-1605649487212-47bdab064df7?w=800&h=400&fit=crop'
@@ -115,6 +116,11 @@ const SimpleTemple: React.FC = () => {
             <Star className="w-5 h-5 text-amber-500 fill-current" />
             <span className="text-lg font-bold text-darshanam-brown">{staticTemple.rating}</span>
           </div>
+
+          <TempleCrowd
+            name={staticTemple.name}
+            address={`${staticTemple.address}, ${staticTemple.city}, ${staticTemple.state}`}
+          />
 
           <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
             <h2 className="text-lg font-bold text-darshanam-brown mb-3">About</h2>
@@ -295,6 +301,8 @@ const SimpleTemple: React.FC = () => {
             <span className="text-lg font-bold text-darshanam-brown">{place.rating.toFixed(1)}</span>
           </div>
         )}
+
+        <TempleCrowd name={place.name} address={place.address} />
 
         <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
           <h3 className="text-lg font-bold text-darshanam-brown mb-3">Address</h3>
