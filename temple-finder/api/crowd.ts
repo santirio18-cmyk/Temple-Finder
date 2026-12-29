@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { getCrowdForecast } from './crowdCore'
+import { getCrowdForecast } from '../server/crowdCore'
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*')
@@ -19,7 +19,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const address = typeof req.query.address === 'string' ? req.query.address : ''
   const venueId = typeof req.query.venueId === 'string' ? req.query.venueId : ''
 
-  const payload = await getCrowdForecast({ name, address, venueId })
-  const status = payload.ok ? 200 : payload.reason === 'missing_venue' ? 400 : 200
-  return res.status(status).json(payload)
+  try {
+    const payload = await getCrowdForecast({ name, address, venueId })
+    const status = payload.ok ? 200 : payload.reason === 'missing_venue' ? 400 : 200
+    return res.status(status).json(payload)
+  } catch (error) {
+    return res.status(500).json({
+      ok: false,
+      configured: true,
+      reason: 'upstream_error',
+      message: error instanceof Error ? error.message : 'Crowd forecast failed',
+    })
+  }
 }
