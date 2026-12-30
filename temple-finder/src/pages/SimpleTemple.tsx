@@ -117,10 +117,12 @@ const SimpleTemple: React.FC = () => {
             <span className="text-lg font-bold text-darshanam-brown">{staticTemple.rating}</span>
           </div>
 
-          <TempleCrowd
-            name={staticTemple.name}
-            address={`${staticTemple.address}, ${staticTemple.city}, ${staticTemple.state}`}
-          />
+          {import.meta.env.DEV && (
+            <TempleCrowd
+              name={staticTemple.name}
+              address={`${staticTemple.address}, ${staticTemple.city}, ${staticTemple.state}`}
+            />
+          )}
 
           <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
             <h2 className="text-lg font-bold text-darshanam-brown mb-3">About</h2>
@@ -302,7 +304,7 @@ const SimpleTemple: React.FC = () => {
           </div>
         )}
 
-        <TempleCrowd name={place.name} address={place.address} />
+        {import.meta.env.DEV && <TempleCrowd name={place.name} address={place.address} />}
 
         <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
           <h3 className="text-lg font-bold text-darshanam-brown mb-3">Address</h3>
