@@ -153,10 +153,15 @@ export function liveCrowdLevel(busyness: number) {
 }
 
 export function liveVsUsual(delta: number | null) {
-  if (delta == null) return 'Compared with the usual crowd for this hour.'
-  if (delta >= 10) return 'Busier than usual for this hour.'
-  if (delta <= -10) return 'Quieter than usual for this hour.'
-  return 'About the same as usual for this hour.'
+  if (delta == null) return 'Compared with the expected crowd for this hour.'
+  if (delta >= 10) return 'More than expected for this hour.'
+  if (delta <= -10) return 'Less than expected for this hour.'
+  return 'About the same as expected for this hour.'
+}
+
+export function expectedCrowdLabel(busyness: number | null, closed = false) {
+  if (closed || busyness == null || busyness <= 0) return 'Closed'
+  return liveCrowdLevel(busyness).label
 }
 
 function liveStorageKey(name: string, address: string) {

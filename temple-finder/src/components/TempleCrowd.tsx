@@ -3,6 +3,7 @@ import { Users } from 'lucide-react'
 import {
   busiestWindow,
   crowdLevel,
+  expectedCrowdLabel,
   fetchTempleCrowd,
   fetchTempleLiveCrowd,
   liveCrowdLevel,
@@ -105,6 +106,13 @@ export default function TempleCrowd({ name, address }: TempleCrowdProps) {
     const liveReady = Boolean(live?.liveAvailable && live.liveBusyness != null)
     const liveLevel = liveReady ? liveCrowdLevel(live!.liveBusyness as number) : null
     const usualNow = crowdLevel(current.busyness, current.intensity)
+    const expectedBusyness =
+      live?.forecastedBusyness != null ? live.forecastedBusyness : closedNow ? 0 : current.busyness
+    const expectedClosed = closedNow || expectedBusyness <= 0
+    const expectedLabel = expectedCrowdLabel(expectedBusyness, expectedClosed)
+    const actualLabel = liveReady
+      ? liveLevel?.label || 'Not available'
+      : 'Not available'
     return {
       day,
       current,
@@ -120,6 +128,8 @@ export default function TempleCrowd({ name, address }: TempleCrowdProps) {
       liveReady,
       liveLevel,
       usualNow,
+      expectedLabel,
+      actualLabel,
     }
   }, [forecast, live, selectedDay])
 
@@ -162,15 +172,18 @@ export default function TempleCrowd({ name, address }: TempleCrowdProps) {
               TONE_CLASS[view.liveLevel?.tone || (view.closedNow ? 'closed' : view.usualNow.tone)]
             }`}
           >
-            <p className="text-xs uppercase tracking-wide opacity-80">Live now</p>
-            <p className="font-semibold text-lg mt-0.5">
-              {view.liveReady
-                ? view.liveLevel?.label
-                : view.closedNow
-                  ? 'Usually closed now'
-                  : view.usualNow.label.replace(/^Usually /, '').replace(/^./, (letter) => letter.toUpperCase())}
-            </p>
-            <p className="text-sm mt-1">{liveHelp}</p>
+            <p className="text-xs uppercase tracking-wide opacity-80">This hour</p>
+            <p className="font-semibold text-lg mt-0.5">{liveHelp}</p>
+            <div className="grid grid-cols-2 gap-3 mt-3">
+              <div className="rounded-lg bg-white/70 px-3 py-2">
+                <p className="text-[11px] uppercase tracking-wide opacity-70">Expected</p>
+                <p className="font-semibold mt-0.5">{view.expectedLabel}</p>
+              </div>
+              <div className="rounded-lg bg-white/70 px-3 py-2">
+                <p className="text-[11px] uppercase tracking-wide opacity-70">Actual now</p>
+                <p className="font-semibold mt-0.5">{view.actualLabel}</p>
+              </div>
+            </div>
             {liveNote && <p className="text-xs mt-2 opacity-80">{liveNote}</p>}
           </div>
 
@@ -243,7 +256,7 @@ export default function TempleCrowd({ name, address }: TempleCrowdProps) {
           </div>
 
           <p className="text-xs text-darshanam-brown-light">
-            Live crowd shows how busy it is now. The chart shows the usual trend for the day.
+            Expected is the usual crowd for this hour. Actual is the live crowd now. The chart shows the usual trend for the day.
             {view.morningQuiet ? ` Morning is usually quieter, around ${view.morningQuiet}.` : ''}
             {' '}Festival days can be busier than this. This is not a person count.
           </p>
