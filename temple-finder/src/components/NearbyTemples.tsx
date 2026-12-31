@@ -1,6 +1,7 @@
 import { MapPin } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { getTopTemples } from '@/data/templeUtils'
+import TempleImage from '@/components/TempleImage'
 
 export default function NearbyTemples() {
   const navigate = useNavigate()
@@ -35,11 +36,10 @@ export default function NearbyTemples() {
             style={{ scrollSnapAlign: 'start' }}
           >
             <div className="relative h-[120px]">
-              <img
-                src={temple.image}
+              <TempleImage
+                temple={temple}
                 alt=""
                 className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                loading="lazy"
               />
               <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-body font-medium bg-background/80 backdrop-blur-sm text-foreground/90 border border-border/30">
                 {temple.deity}

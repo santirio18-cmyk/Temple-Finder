@@ -7,9 +7,8 @@ import ProfileModal from '../components/ProfileModal'
 import { mapsService } from '../services/mapsService'
 import { getPlaceDetails, type PlaceDetailsResult } from '../services/placesService'
 import TempleCrowd from '../components/TempleCrowd'
-
-const TEMPLE_IMAGE =
-  'https://images.unsplash.com/photo-1605649487212-47bdab064df7?w=800&h=400&fit=crop'
+import TempleImage from '../components/TempleImage'
+import fallbackTempleImage from '../assets/temples/temple1.jpg'
 
 const SimpleTemple: React.FC = () => {
   const { id: rawId } = useParams<{ id: string }>()
@@ -100,8 +99,8 @@ const SimpleTemple: React.FC = () => {
 
         <div className="px-4 pb-8">
           <div className="rounded-2xl overflow-hidden shadow-md -mx-4 mb-6">
-            <img
-              src={staticTemple.image || TEMPLE_IMAGE}
+            <TempleImage
+              temple={staticTemple}
               alt={staticTemple.name}
               className="w-full h-56 object-cover"
             />
@@ -284,9 +283,12 @@ const SimpleTemple: React.FC = () => {
       <div className="px-4 pb-8">
         <div className="rounded-2xl overflow-hidden shadow-md -mx-4 mb-6">
           <img
-            src={place.photoUrl || TEMPLE_IMAGE}
+            src={place.photoUrl || fallbackTempleImage}
             alt={place.name}
             className="w-full h-56 object-cover"
+            onError={(event) => {
+              event.currentTarget.src = fallbackTempleImage
+            }}
           />
         </div>
 

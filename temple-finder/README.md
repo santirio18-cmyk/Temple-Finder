@@ -94,6 +94,7 @@ Create `.env.local` file:
 
 ```env
 VITE_GOOGLE_MAPS_API_KEY=your_api_key
+GOOGLE_PLACES_API_KEY=your_google_places_server_key
 VITE_SUPABASE_URL=your_supabase_url
 VITE_SUPABASE_ANON_KEY=your_supabase_key
 BESTTIME_PRIVATE_KEY=pri_your_besttime_private_key
@@ -114,6 +115,7 @@ Temple pages show live crowd and the usual busy/quiet hours from [BestTime.app](
 3. Optional: Directions API, Geocoding API (for future features).
 4. Restrict the key by **HTTP referrer** (your Vercel domain + `localhost` for dev).
 5. Add `VITE_GOOGLE_MAPS_API_KEY` to `.env.local` and Vercel.
+6. Add `GOOGLE_PLACES_API_KEY` on the server (`.env.local` and Vercel) so temple photos can be refreshed. Keep this key off the `VITE_` prefix.
 
 ### Panchang accuracy
 

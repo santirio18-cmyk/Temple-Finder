@@ -10,9 +10,7 @@ import {
 } from '../data/templeUtils'
 import PageHeader from '../components/PageHeader'
 import ProfileModal from '../components/ProfileModal'
-
-const TEMPLE_IMAGE =
-  'https://images.unsplash.com/photo-1605649487212-47bdab064df7?w=400&h=300&fit=crop'
+import TempleImage from '../components/TempleImage'
 
 type TempleTab = 'all' | 'top'
 
@@ -123,8 +121,8 @@ const SimpleSearch: React.FC = () => {
                 className="bg-white rounded-2xl shadow-md overflow-hidden cursor-pointer hover:shadow-lg transition-shadow"
               >
                 <div className="relative h-40 overflow-hidden">
-                  <img
-                    src={temple.image || TEMPLE_IMAGE}
+                  <TempleImage
+                    temple={temple}
                     alt={temple.name}
                     className="w-full h-full object-cover"
                   />
