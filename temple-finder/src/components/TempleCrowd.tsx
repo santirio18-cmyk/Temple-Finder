@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Users } from 'lucide-react'
 import {
+  busiestWindow,
   crowdLevel,
   fetchTempleCrowd,
+  fetchTempleLiveCrowd,
+  liveCrowdLevel,
+  liveVsUsual,
   localNowParts,
+  nextOpenHour,
   quietWindow,
   type CrowdForecast,
+  type CrowdLive,
 } from '../services/crowdService'
 
 type TempleCrowdProps = {
@@ -29,32 +35,55 @@ const BAR_CLASS = {
   closed: 'bg-neutral-300',
 }
 
+const DAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
 export default function TempleCrowd({ name, address }: TempleCrowdProps) {
   const [forecast, setForecast] = useState<CrowdForecast | null>(null)
+  const [live, setLive] = useState<CrowdLive | null>(null)
+  const [liveNote, setLiveNote] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [selectedDay, setSelectedDay] = useState<number | null>(null)
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError(null)
+    setLive(null)
+    setLiveNote(null)
+    setSelectedDay(null)
+
     fetchTempleCrowd(name, address)
-      .then((result) => {
+      .then(async (result) => {
         if (cancelled) return
-        if (result.ok) {
-          setForecast(result.forecast)
-        } else if (!result.configured || result.reason === 'not_configured') {
-          setError('Usual crowd hours will show here shortly.')
+        if (!result.ok) {
+          if (!result.configured || result.reason === 'not_configured') {
+            setError('Crowd timing is not available yet.')
+          } else {
+            setError('Crowd timing is not available for this temple yet.')
+          }
+          return
+        }
+
+        setForecast(result.forecast)
+        const liveResult = await fetchTempleLiveCrowd(name, address, result.forecast.venueId)
+        if (cancelled) return
+        if (liveResult.ok) {
+          setLive(liveResult.live)
+          if (!liveResult.live.liveAvailable) {
+            setLiveNote('Live crowd is not available right now. Showing the usual crowd for this hour.')
+          }
         } else {
-          setError(result.message)
+          setLiveNote('Live crowd is not available right now. Showing the usual crowd for this hour.')
         }
       })
       .catch(() => {
-        if (!cancelled) setError('Could not load crowd forecast.')
+        if (!cancelled) setError('Could not load crowd timing.')
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
+
     return () => {
       cancelled = true
     }
@@ -63,14 +92,48 @@ export default function TempleCrowd({ name, address }: TempleCrowdProps) {
   const view = useMemo(() => {
     if (!forecast) return null
     const now = localNowParts(forecast.timezone || 'Asia/Kolkata')
-    const today = forecast.days.find((day) => day.dayInt === now.dayInt) || forecast.days[0]
-    const current = today.hours.find((item) => item.hour === now.hour) || today.hours[0]
-    const level = crowdLevel(current.busyness, current.intensity)
-    const window = quietWindow(today)
-    const quietest = [...forecast.days].sort((a, b) => b.dayRankMean - a.dayRankMean)[0]
-    const chartHours = today.hours.filter((item) => item.hour >= 6 && item.hour <= 21)
-    return { today, current, level, window, quietest, chartHours, now }
-  }, [forecast])
+    const dayInt = selectedDay ?? now.dayInt
+    const isToday = dayInt === now.dayInt
+    const day = forecast.days.find((item) => item.dayInt === dayInt) || forecast.days[0]
+    const current = day.hours.find((item) => item.hour === now.hour) || day.hours[0]
+    const closedNow = isToday && (current.intensity === 'Closed' || current.busyness === 0)
+    const remainingQuiet = quietWindow(day, isToday ? now.hour : 6)
+    const morningQuiet = quietWindow(day, 6)
+    const nextOpen = nextOpenHour(day, isToday ? now.hour + (closedNow ? 0 : 1) : 6)
+    const busy = busiestWindow(day)
+    const chartHours = day.hours.filter((item) => item.hour >= 6 && item.hour <= 21)
+    const liveReady = Boolean(live?.liveAvailable && live.liveBusyness != null)
+    const liveLevel = liveReady ? liveCrowdLevel(live!.liveBusyness as number) : null
+    const usualNow = crowdLevel(current.busyness, current.intensity)
+    return {
+      day,
+      current,
+      remainingQuiet,
+      morningQuiet,
+      nextOpen,
+      busy,
+      chartHours,
+      now,
+      closedNow,
+      isToday,
+      dayInt,
+      liveReady,
+      liveLevel,
+      usualNow,
+    }
+  }, [forecast, live, selectedDay])
+
+  const liveHelp = (() => {
+    if (!view) return ''
+    if (live?.venueOpen && live.venueOpen.toLowerCase() === 'closed') {
+      return view.nextOpen ? `Temple looks closed now. Opens again around ${view.nextOpen.label}.` : 'Temple looks closed now.'
+    }
+    if (view.liveReady) return liveVsUsual(live?.delta ?? null)
+    if (view.closedNow) {
+      return view.nextOpen ? `Usually closed now. Opens again around ${view.nextOpen.label}.` : 'Usually closed now.'
+    }
+    return `${view.usualNow.label} for this hour.`
+  })()
 
   return (
     <div className="bg-white rounded-2xl shadow-sm p-6 mb-6">
@@ -79,53 +142,88 @@ export default function TempleCrowd({ name, address }: TempleCrowdProps) {
           <Users className="w-5 h-5 text-darshanam-orange" />
         </div>
         <div>
-          <h3 className="text-lg font-bold text-darshanam-brown">Crowd & best time to visit</h3>
+          <h3 className="text-lg font-bold text-darshanam-brown">Crowd now and today</h3>
           <p className="text-sm text-darshanam-brown-light">
-            Plan darshan around quieter hours. This is a usual pattern, not a live headcount.
+            Live crowd, plus the usual busy and quiet hours.
           </p>
         </div>
       </div>
 
-      {loading && <p className="text-sm text-darshanam-brown-light">Checking usual crowd pattern…</p>}
+      {loading && <p className="text-sm text-darshanam-brown-light">Checking crowd…</p>}
 
       {!loading && error && (
         <p className="text-sm text-darshanam-brown-light">{error}</p>
       )}
 
-      {!loading && view && (
+      {!loading && view && forecast && (
         <>
-          <div className={`rounded-xl border px-4 py-3 mb-4 ${TONE_CLASS[view.level.tone]}`}>
-            <p className="font-semibold">{view.level.label} right now</p>
-            <p className="text-sm mt-1">
-              {view.level.tone === 'quiet' || view.level.tone === 'moderate'
-                ? 'A calmer window for darshan.'
-                : view.window
-                  ? `Quieter later today around ${view.window}.`
-                  : 'Peak hours are usually shorter if you can wait.'}
+          <div
+            className={`rounded-xl border px-4 py-3 mb-4 ${
+              TONE_CLASS[view.liveLevel?.tone || (view.closedNow ? 'closed' : view.usualNow.tone)]
+            }`}
+          >
+            <p className="text-xs uppercase tracking-wide opacity-80">Live now</p>
+            <p className="font-semibold text-lg mt-0.5">
+              {view.liveReady
+                ? view.liveLevel?.label
+                : view.closedNow
+                  ? 'Usually closed now'
+                  : view.usualNow.label.replace(/^Usually /, '').replace(/^./, (letter) => letter.toUpperCase())}
             </p>
+            <p className="text-sm mt-1">{liveHelp}</p>
+            {liveNote && <p className="text-xs mt-2 opacity-80">{liveNote}</p>}
+          </div>
+
+          <p className="text-sm font-medium text-darshanam-brown mb-2">Choose a day</p>
+          <div className="flex gap-1.5 overflow-x-auto pb-1 mb-4">
+            {forecast.days.map((day) => {
+              const active = day.dayInt === view.dayInt
+              const today = day.dayInt === view.now.dayInt
+              return (
+                <button
+                  key={day.dayInt}
+                  type="button"
+                  onClick={() => setSelectedDay(day.dayInt)}
+                  className={`min-w-[3rem] px-2.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-darshanam-orange text-white'
+                      : 'bg-darshanam-cream text-darshanam-brown hover:bg-orange-50'
+                  }`}
+                >
+                  {today ? 'Today' : DAY_SHORT[day.dayInt]}
+                </button>
+              )
+            })}
           </div>
 
           <div className="grid grid-cols-2 gap-3 mb-4">
             <div className="rounded-xl bg-darshanam-cream/70 p-3">
-              <p className="text-xs uppercase tracking-wide text-darshanam-brown-light">Quietest today</p>
-              <p className="font-semibold text-darshanam-brown mt-1">{view.window || 'Not enough data'}</p>
+              <p className="text-xs uppercase tracking-wide text-darshanam-brown-light">
+                {view.isToday ? 'Best time left today' : 'Best time this day'}
+              </p>
+              <p className="font-semibold text-darshanam-brown mt-1">
+                {view.remainingQuiet || (view.isToday ? 'No quieter hour left today' : 'Not enough data')}
+              </p>
             </div>
             <div className="rounded-xl bg-darshanam-cream/70 p-3">
-              <p className="text-xs uppercase tracking-wide text-darshanam-brown-light">Quietest day</p>
-              <p className="font-semibold text-darshanam-brown mt-1">{view.quietest?.dayText || '—'}</p>
+              <p className="text-xs uppercase tracking-wide text-darshanam-brown-light">Usually busiest</p>
+              <p className="font-semibold text-darshanam-brown mt-1">{view.busy || 'Evening'}</p>
             </div>
           </div>
 
-          <p className="text-sm font-medium text-darshanam-brown mb-2">Today’s usual pattern</p>
+          <p className="text-sm font-medium text-darshanam-brown mb-2">
+            {view.isToday ? 'Today’s crowd trend' : `${view.day.dayText} crowd trend`}
+          </p>
           <div className="flex items-end gap-1 h-24 mb-2">
             {view.chartHours.map((item) => {
-              const tone = crowdLevel(item.busyness, item.intensity).tone
-              const height = Math.max(8, item.busyness)
-              const isNow = item.hour === view.now.hour
+              const closed = item.intensity === 'Closed' || item.busyness === 0
+              const tone = closed ? 'closed' : crowdLevel(item.busyness, item.intensity).tone
+              const height = closed ? 10 : Math.max(16, item.busyness)
+              const isNow = view.isToday && item.hour === view.now.hour
               return (
                 <div key={item.hour} className="flex-1 flex flex-col items-center justify-end h-full">
                   <div
-                    title={`${item.label}: ${item.busyness}`}
+                    title={closed ? `${item.label}: usually closed` : `${item.label}: ${crowdLevel(item.busyness, item.intensity).label}`}
                     className={`w-full rounded-t ${BAR_CLASS[tone]} ${isNow ? 'ring-2 ring-darshanam-brown/40' : ''}`}
                     style={{ height: `${height}%` }}
                   />
@@ -133,20 +231,21 @@ export default function TempleCrowd({ name, address }: TempleCrowdProps) {
               )
             })}
           </div>
-          <div className="flex justify-between text-[10px] text-darshanam-brown-light mb-3">
+          <div className="flex justify-between text-[10px] text-darshanam-brown-light mb-2">
             <span>6 AM</span>
             <span>12 PM</span>
             <span>9 PM</span>
           </div>
-
-          {forecast?.dwellMinutes ? (
-            <p className="text-sm text-darshanam-brown-light mb-2">
-              Typical visit lasts about {forecast.dwellMinutes} minutes.
-            </p>
-          ) : null}
+          <div className="flex flex-wrap gap-3 text-[11px] text-darshanam-brown-light mb-3">
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-emerald-400" /> Less crowd</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-orange-500" /> More crowd</span>
+            <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm bg-neutral-300" /> Closed</span>
+          </div>
 
           <p className="text-xs text-darshanam-brown-light">
-            100 means this temple’s usual weekly peak, not 100 people. Festival days can be busier than this forecast.
+            Live crowd shows how busy it is now. The chart shows the usual trend for the day.
+            {view.morningQuiet ? ` Morning is usually quieter, around ${view.morningQuiet}.` : ''}
+            {' '}Festival days can be busier than this. This is not a person count.
           </p>
         </>
       )}

@@ -30,8 +30,20 @@ type CrowdForecast = {
   days: CrowdDay[]
 }
 
+type CrowdLive = {
+  venueId: string
+  venueOpen: string
+  liveAvailable: boolean
+  liveBusyness: number | null
+  forecastedBusyness: number | null
+  delta: number | null
+  hourStart: number | null
+  hourEnd: number | null
+}
+
 type CrowdApiResponse =
   | { ok: true; configured: true; forecast: CrowdForecast }
+  | { ok: true; configured: true; live: CrowdLive }
   | { ok: false; configured: boolean; reason: 'not_configured' | 'missing_venue' | 'no_data' | 'upstream_error'; message: string }
 
 type BestTimeHour = {
@@ -62,8 +74,19 @@ type BestTimeForecast = {
     venue_address?: string
     venue_timezone?: string
     venue_dwell_time_avg?: number
+    venue_open?: string
   }
-  analysis?: BestTimeDay[]
+  analysis?: BestTimeDay[] | BestTimeLiveAnalysis
+}
+
+type BestTimeLiveAnalysis = {
+  venue_forecasted_busyness?: number
+  venue_forecast_busyness_available?: boolean
+  venue_live_busyness?: number
+  venue_live_busyness_available?: boolean
+  venue_live_forecasted_delta?: number
+  hour_start?: number
+  hour_end?: number
 }
 
 const memoryCache = new Map<string, { expires: number; payload: CrowdApiResponse }>()
@@ -82,7 +105,7 @@ function rawIndexForHour(hour: number) {
   return (hour + 18) % 24
 }
 
-function normalizeDays(analysis: BestTimeDay[] | undefined): CrowdDay[] {
+function normalizeDays(analysis: BestTimeDay[] | BestTimeLiveAnalysis | undefined): CrowdDay[] {
   if (!Array.isArray(analysis)) return []
   return analysis.map((day, index) => {
     const dayInt = day.day_info?.day_int ?? index
@@ -222,11 +245,113 @@ async function getCrowdForecast(input: { name?: string; address?: string; venueI
   }
 }
 
+function msUntilNextHour() {
+  const now = new Date()
+  return Math.max(60_000, (60 - now.getMinutes()) * 60_000 - now.getSeconds() * 1000)
+}
+
+function toLive(data: BestTimeForecast): CrowdLive | null {
+  const venueId = data.venue_info?.venue_id
+  const analysis = data.analysis
+  if (!venueId || !analysis || Array.isArray(analysis)) return null
+  const liveAvailable = analysis.venue_live_busyness_available === true
+  const forecastAvailable = analysis.venue_forecast_busyness_available === true
+  return {
+    venueId,
+    venueOpen: data.venue_info?.venue_open || '',
+    liveAvailable,
+    liveBusyness: liveAvailable && typeof analysis.venue_live_busyness === 'number' ? analysis.venue_live_busyness : null,
+    forecastedBusyness:
+      forecastAvailable && typeof analysis.venue_forecasted_busyness === 'number'
+        ? analysis.venue_forecasted_busyness
+        : null,
+    delta: liveAvailable && typeof analysis.venue_live_forecasted_delta === 'number' ? analysis.venue_live_forecasted_delta : null,
+    hourStart: typeof analysis.hour_start === 'number' ? analysis.hour_start : null,
+    hourEnd: typeof analysis.hour_end === 'number' ? analysis.hour_end : null,
+  }
+}
+
+async function getCrowdLive(input: { name?: string; address?: string; venueId?: string }): Promise<CrowdApiResponse> {
+  const privateKey = process.env.BESTTIME_PRIVATE_KEY || ''
+  const name = (input.name || '').trim()
+  const address = (input.address || '').trim()
+  const venueId = (input.venueId || '').trim()
+
+  if (!privateKey) {
+    return {
+      ok: false,
+      configured: false,
+      reason: 'not_configured',
+      message: 'BestTime API key is not configured on the server.',
+    }
+  }
+
+  if (!venueId && (!name || !address)) {
+    return {
+      ok: false,
+      configured: true,
+      reason: 'missing_venue',
+      message: 'Temple name and address are required.',
+    }
+  }
+
+  const key = `live|${cacheKey(name, address, venueId)}`
+  const cached = memoryCache.get(key)
+  if (cached && cached.expires > Date.now()) return cached.payload
+
+  try {
+    const params = new URLSearchParams({ api_key_private: privateKey })
+    if (venueId) params.set('venue_id', venueId)
+    else {
+      params.set('venue_name', name)
+      params.set('venue_address', address)
+    }
+    const data = await readJson(await fetch(`${BESTTIME_BASE}/forecasts/live?${params}`, { method: 'POST' }))
+    if (data.status !== 'OK') {
+      const payload: CrowdApiResponse = {
+        ok: false,
+        configured: true,
+        reason: 'no_data',
+        message: data.message || 'Live crowd is not available for this temple right now.',
+      }
+      memoryCache.set(key, { expires: Date.now() + 10 * 60 * 1000, payload })
+      return payload
+    }
+
+    const live = toLive(data)
+    if (!live) {
+      return {
+        ok: false,
+        configured: true,
+        reason: 'no_data',
+        message: 'BestTime returned incomplete live crowd data.',
+      }
+    }
+
+    const payload: CrowdApiResponse = { ok: true, configured: true, live }
+    const expires = Date.now() + msUntilNextHour()
+    memoryCache.set(key, { expires, payload })
+    memoryCache.set(`live|${cacheKey(name, address, live.venueId)}`, { expires, payload })
+    return payload
+  } catch (error) {
+    return {
+      ok: false,
+      configured: true,
+      reason: 'upstream_error',
+      message: error instanceof Error ? error.message : 'Could not reach BestTime.',
+    }
+  }
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
-  res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=86400')
+  const wantsLive = req.query.live === '1' || req.query.live === 'true'
+  res.setHeader(
+    'Cache-Control',
+    wantsLive ? 's-maxage=300, stale-while-revalidate=600' : 's-maxage=3600, stale-while-revalidate=86400'
+  )
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end()
@@ -241,8 +366,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const venueId = typeof req.query.venueId === 'string' ? req.query.venueId : ''
 
   try {
-    const payload = await getCrowdForecast({ name, address, venueId })
-    const status = payload.ok ? 200 : payload.reason === 'missing_venue' ? 400 : 200
+    const payload = wantsLive
+      ? await getCrowdLive({ name, address, venueId })
+      : await getCrowdForecast({ name, address, venueId })
+    const status = 'reason' in payload && payload.reason === 'missing_venue' ? 400 : 200
     return res.status(status).json(payload)
   } catch (error) {
     return res.status(500).json({

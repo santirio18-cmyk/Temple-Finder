@@ -25,8 +25,23 @@ export type CrowdForecast = {
   days: CrowdDay[]
 }
 
+export type CrowdLive = {
+  venueId: string
+  venueOpen: string
+  liveAvailable: boolean
+  liveBusyness: number | null
+  forecastedBusyness: number | null
+  delta: number | null
+  hourStart: number | null
+  hourEnd: number | null
+}
+
 export type CrowdResult =
   | { ok: true; forecast: CrowdForecast }
+  | { ok: false; configured: boolean; reason: string; message: string }
+
+export type CrowdLiveResult =
+  | { ok: true; live: CrowdLive }
   | { ok: false; configured: boolean; reason: string; message: string }
 
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000
@@ -130,41 +145,148 @@ export function crowdLevel(busyness: number, intensity: string) {
   return { label: 'Usually very busy', tone: 'peak' as const }
 }
 
-export function quietWindow(day: CrowdDay) {
-  const openHours = day.hours.filter((item) => item.hour >= 6 && item.hour <= 21 && item.intensity !== 'Closed')
-  if (openHours.length === 0) return null
+export function liveCrowdLevel(busyness: number) {
+  if (busyness <= 25) return { label: 'Quiet', tone: 'quiet' as const }
+  if (busyness <= 50) return { label: 'Moderate crowd', tone: 'moderate' as const }
+  if (busyness <= 75) return { label: 'Busy', tone: 'busy' as const }
+  return { label: 'Very busy', tone: 'peak' as const }
+}
 
-  let bestStart = openHours[0].hour
+export function liveVsUsual(delta: number | null) {
+  if (delta == null) return 'Compared with the usual crowd for this hour.'
+  if (delta >= 10) return 'Busier than usual for this hour.'
+  if (delta <= -10) return 'Quieter than usual for this hour.'
+  return 'About the same as usual for this hour.'
+}
+
+function liveStorageKey(name: string, address: string) {
+  return `${storageKey(name, address)}:live`
+}
+
+function readLiveCache(name: string, address: string): CrowdLive | null {
+  try {
+    const raw = localStorage.getItem(liveStorageKey(name, address))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { expires: number; live: CrowdLive }
+    if (!parsed?.live || parsed.expires < Date.now()) return null
+    return parsed.live
+  } catch {
+    return null
+  }
+}
+
+function writeLiveCache(name: string, address: string, live: CrowdLive) {
+  try {
+    const now = new Date()
+    const expires = Date.now() + Math.max(60_000, (60 - now.getMinutes()) * 60_000 - now.getSeconds() * 1000)
+    localStorage.setItem(liveStorageKey(name, address), JSON.stringify({ expires, live }))
+  } catch {
+    // Ignore quota / private-mode failures.
+  }
+}
+
+export async function fetchTempleLiveCrowd(
+  name: string,
+  address: string,
+  venueId?: string
+): Promise<CrowdLiveResult> {
+  const cached = readLiveCache(name, address)
+  if (cached) return { ok: true, live: cached }
+
+  const params = new URLSearchParams({ name, address, live: '1' })
+  const storedVenueId =
+    venueId ||
+    (() => {
+      try {
+        return localStorage.getItem(`${storageKey(name, address)}:venueId`) || ''
+      } catch {
+        return ''
+      }
+    })()
+  if (storedVenueId) params.set('venueId', storedVenueId)
+
+  const response = await fetch(`/api/crowd?${params}`)
+  const contentType = response.headers.get('content-type') || ''
+  if (!contentType.includes('application/json')) {
+    return {
+      ok: false,
+      configured: true,
+      reason: 'error',
+      message: 'Live crowd is temporarily unavailable.',
+    }
+  }
+  const data = (await response.json()) as CrowdLiveResult & { configured?: boolean; live?: CrowdLive }
+
+  if (data.ok && data.live) {
+    writeLiveCache(name, address, data.live)
+    return { ok: true, live: data.live }
+  }
+
+  return {
+    ok: false,
+    configured: data.configured !== false,
+    reason: 'reason' in data ? String(data.reason || 'error') : 'error',
+    message: 'message' in data ? String(data.message || 'Live crowd unavailable') : 'Live crowd unavailable',
+  }
+}
+
+function openHours(day: CrowdDay, fromHour = 6) {
+  return day.hours.filter(
+    (item) => item.hour >= fromHour && item.hour <= 21 && item.intensity !== 'Closed' && item.busyness > 0
+  )
+}
+
+function windowLabel(start: number, endHour: number) {
+  if (start === endHour) return hourLabel(start)
+  return `${hourLabel(start)} – ${hourLabel(endHour)}`
+}
+
+export function quietWindow(day: CrowdDay, fromHour = 6) {
+  const hours = openHours(day, fromHour)
+  if (hours.length === 0) return null
+
+  let bestStart = hours[0].hour
+  let bestEnd = hours[0].hour
   let bestLen = 1
-  let runStart = openHours[0].hour
+  let runStart = hours[0].hour
   let runLen = 1
 
-  for (let i = 1; i < openHours.length; i += 1) {
-    const quiet = openHours[i].busyness <= 40
-    const prevQuiet = openHours[i - 1].busyness <= 40
-    if (quiet && prevQuiet && openHours[i].hour === openHours[i - 1].hour + 1) {
+  for (let i = 1; i < hours.length; i += 1) {
+    const quiet = hours[i].busyness <= 40
+    const prevQuiet = hours[i - 1].busyness <= 40
+    if (quiet && prevQuiet && hours[i].hour === hours[i - 1].hour + 1) {
       runLen += 1
     } else {
-      if (openHours[i - 1].busyness <= 40 && runLen > bestLen) {
+      if (hours[i - 1].busyness <= 40 && runLen > bestLen) {
         bestStart = runStart
+        bestEnd = hours[i - 1].hour
         bestLen = runLen
       }
-      runStart = openHours[i].hour
+      runStart = hours[i].hour
       runLen = 1
     }
   }
-  if (openHours[openHours.length - 1].busyness <= 40 && runLen > bestLen) {
+  if (hours[hours.length - 1].busyness <= 40 && runLen > bestLen) {
     bestStart = runStart
+    bestEnd = hours[hours.length - 1].hour
     bestLen = runLen
   }
 
-  if (bestLen >= 2) {
-    return `${hourLabel(bestStart)} – ${hourLabel(bestStart + bestLen)}`
-  }
+  if (bestLen >= 2) return windowLabel(bestStart, bestEnd)
 
-  let lowest = openHours[0]
-  for (const item of openHours) {
+  let lowest = hours[0]
+  for (const item of hours) {
     if (item.busyness < lowest.busyness) lowest = item
   }
-  return `${lowest.label}`
+  return lowest.label
+}
+
+export function nextOpenHour(day: CrowdDay, fromHour: number) {
+  return openHours(day, fromHour)[0] || null
+}
+
+export function busiestWindow(day: CrowdDay) {
+  const hours = openHours(day).filter((item) => item.busyness >= 70)
+  if (hours.length === 0) return null
+  return windowLabel(hours[0].hour, hours[hours.length - 1].hour)
 }

@@ -102,7 +102,7 @@ BESTTIME_PUBLIC_KEY=pub_your_besttime_public_key
 
 ### Crowd forecast (BestTime)
 
-Temple pages show usual busy/quiet hours from [BestTime.app](https://besttime.app/). Create a free account, copy the private and public API keys, and add `BESTTIME_PRIVATE_KEY` / `BESTTIME_PUBLIC_KEY` in `.env.local` and Vercel. Keep these keys off the `VITE_` prefix so they stay on the server.
+Temple pages show live crowd and the usual busy/quiet hours from [BestTime.app](https://besttime.app/). Create a free account, copy the private and public API keys, and add `BESTTIME_PRIVATE_KEY` / `BESTTIME_PUBLIC_KEY` in `.env.local` and Vercel. Keep these keys off the `VITE_` prefix so they stay on the server.
 
 
 ### Google Maps API Setup
